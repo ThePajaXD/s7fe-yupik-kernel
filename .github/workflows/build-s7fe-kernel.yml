@@ -40,7 +40,8 @@ jobs:
       - name: Configure & Compile Kernel + DTB + DTBO
         working-directory: kernel_src
         run: |
-          chmod +x tools/dtc tools/mkdtimg scripts/*.sh scripts/*.py 2>/dev/null || true
+          set -eo pipefail
+          find . -type f \( -name "*.sh" -o -name "*.py" -o -name "*.pl" -o -path "./tools/*" -o -path "./scripts/*" \) -exec chmod +x {} + 2>/dev/null || true
           DTC_BIN="$(pwd)/tools/dtc"
           [ ! -x "$DTC_BIN" ] && DTC_BIN="$(which dtc)"
 
