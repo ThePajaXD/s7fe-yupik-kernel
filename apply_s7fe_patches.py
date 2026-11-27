@@ -24,10 +24,10 @@ def patch_file(rel_path: str, transform_fn, desc: str):
 
 # 1. kernel/module.c: permitir carga limpia de /vendor/lib/modules/*.ko bajo Clang moderno + LTO
 def patch_module_c(src: str) -> str:
-    target = "static int check_version(const struct load_info *info,\n\t\t\t const char *symname,\n\t\t\t struct module *mod,\n\t\t\t const s32 *crc)\n{"
-    replacement = target + "\n\treturn 1;"
+    target = "\t/* Exporting module didn't supply crcs?  OK, we're already tainted. */\n\tif (!crc)\n\t\treturn 1;"
+    replacement = "\t/* ABI-preserved Clang LTO build: accept stock /vendor/lib/modules/*.ko CRCs */\n\treturn 1;"
     if target not in src:
-        raise RuntimeError("No se encontró check_version() en kernel/module.c")
+        raise RuntimeError("No se encontró check_version() crc anchor en kernel/module.c")
     return src.replace(target, replacement, 1)
 
 
@@ -222,4 +222,11 @@ if __name__ == "__main__":
     patch_file("arch/arm64/Makefile", patch_arm64_makefile, "Cortex-A78 pipeline tuning")
     patch_file("arch/arm64/boot/dts/vendor/qcom/yupik-gpu.dtsi", patch_yupik_gpu, "Adreno 642L 220-645MHz 6-level OPP")
     patch_file("arch/arm64/configs/vendor/gts7fewifi_eur_open_defconfig", patch_defconfig, "Defconfig TEO + BBR + Exact Vermagic")
+    lahaina_c = ROOT / "techpack/audio/asoc/lahaina.c"
+    if lahaina_c.exists():
+        patch_file(
+            "techpack/audio/asoc/lahaina.c",
+            lambda s: s.replace("register_tas25xx_bigdata_cb(codec_dai->component);", "/* unused on CS35L45 SM-T733 */"),
+            "Fix unused tas25xx stub in techpack/audio/asoc/lahaina.c",
+        )
     print("=== TODOS LOS PARCHES APLICADOS Y VERIFICADOS CON ÉXITO ===")

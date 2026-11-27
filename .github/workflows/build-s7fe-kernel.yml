@@ -62,7 +62,7 @@ jobs:
           echo "=== VERIFYING UTS_RELEASE & KEY CONFIGS ==="
           grep -E "CONFIG_(LOCALVERSION|CPU_IDLE_GOV_TEO|TCP_CONG_BBR|DEFAULT_TCP_CONG|LTO_CLANG)" out/.config
 
-          make "${MAKE_ARGS[@]}" KCFLAGS="-Wno-error" -j$(nproc --all) 2>&1 | tee build.log
+          make "${MAKE_ARGS[@]}" KCFLAGS="-Wno-error" -j$(nproc --all) Image dtbs 2>&1 | tee build.log
 
       - name: Collect & Package Artifacts (Image + yupik.dtb + dtbo.img)
         working-directory: kernel_src
