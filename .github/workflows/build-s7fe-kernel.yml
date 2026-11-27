@@ -1,0 +1,108 @@
+name: Build SM-T733 Yupik Pro v3.1 Kernel
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout patch suite
+        uses: actions/checkout@v4
+        with:
+          path: patches
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex libssl-dev libelf-dev \
+            python3 python2 make gcc g++ \
+            zip curl wget git ccache lz4 \
+            device-tree-compiler binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu
+
+      - name: Clone official SM-T733 5.4.254 kernel source
+        run: |
+          git clone --depth=1 https://github.com/ssch71/android_kernel_samsung_gts7fewifi_SM7325.git kernel_src
+
+      - name: Apply & verify SM-T733 Yupik Pro v3.1 patches
+        run: |
+          python3 patches/apply_s7fe_patches.py kernel_src
+
+      - name: Setup AOSP Clang toolchain (r450784d LLVM 14 + LLD LTO)
+        run: |
+          mkdir -p $HOME/toolchain/clang
+          wget -q https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r450784d.tar.gz -O /tmp/clang.tar.gz || \
+          wget -q https://github.com/ZyCromerZ/Clang/releases/download/14.0.6-20220622-release/Clang-14.0.6-20220622.tar.gz -O /tmp/clang.tar.gz
+          tar -xf /tmp/clang.tar.gz -C $HOME/toolchain/clang
+          echo "$HOME/toolchain/clang/bin" >> $GITHUB_PATH
+
+      - name: Configure & Compile Kernel + DTB + DTBO
+        working-directory: kernel_src
+        run: |
+          chmod +x tools/dtc tools/mkdtimg 2>/dev/null || true
+          DTC_BIN="$(pwd)/tools/dtc"
+          [ ! -x "$DTC_BIN" ] && DTC_BIN="$(which dtc)"
+
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            DTC_EXT="$DTC_BIN" \
+            CONFIG_BUILD_ARM64_DT_OVERLAY=y \
+            CONFIG_SECTION_MISMATCH_WARN_ONLY=y \
+            vendor/gts7fewifi_eur_open_defconfig
+
+          echo "=== VERIFYING UTS_RELEASE & KEY CONFIGS ==="
+          grep -E "CONFIG_(LOCALVERSION|CPU_IDLE_GOV_TEO|TCP_CONG_BBR|DEFAULT_TCP_CONG|LTO_CLANG)" out/.config
+
+          make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            DTC_EXT="$DTC_BIN" \
+            CONFIG_BUILD_ARM64_DT_OVERLAY=y \
+            CONFIG_SECTION_MISMATCH_WARN_ONLY=y \
+            -j$(nproc --all) 2>&1 | tee build.log
+
+      - name: Collect & Package Artifacts (Image + yupik.dtb + dtbo.img)
+        working-directory: kernel_src
+        run: |
+          mkdir -p ../dist
+          test -f out/arch/arm64/boot/Image
+          cp out/arch/arm64/boot/Image ../dist/Image
+
+          # Base DTB for vendor_boot.img (contains Adreno 642L 220-645MHz OPP table)
+          DTB_FILE=$(find out/arch/arm64/boot/dts -name "yupik.dtb" | head -n 1)
+          test -n "$DTB_FILE"
+          cp "$DTB_FILE" ../dist/yupik.dtb
+
+          # Build dtbo.img from compiled gts7fewifi_eur_open_w00_r0{0,1,2}.dtbo overlays
+          DTBOS=$(find out/arch/arm64/boot/dts -name "gts7fewifi_eur_open_*.dtbo" | sort)
+          if [ -n "$DTBOS" ] && [ -x tools/mkdtimg ]; then
+            tools/mkdtimg create ../dist/dtbo.img --page_size=4096 $DTBOS
+          elif [ -f out/arch/arm64/boot/dtbo.img ]; then
+            cp out/arch/arm64/boot/dtbo.img ../dist/dtbo.img
+          fi
+
+          cat out/include/generated/utsrelease.h > ../dist/utsrelease.txt
+          sha256sum ../dist/* > ../dist/SHA256SUMS.txt
+          ls -lh ../dist/
+          cat ../dist/utsrelease.txt ../dist/SHA256SUMS.txt
+
+      - name: Upload Compiled Kernel Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SM-T733_YupikPro_v31_Artifacts
+          path: dist/*
+          retention-days: 14
+
+      - name: Upload Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: kernel_src/build.log
+          retention-days: 5
