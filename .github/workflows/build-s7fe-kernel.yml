@@ -51,6 +51,8 @@ jobs:
             net/netfilter/xt_RATEEST.c net/netfilter/xt_rateest.c; do
             curl -fsSL "$BASE/$f" -o "kernel_src/$f"
           done
+          # Remove 3 stray non-uapi headers present only in ssch71 that redefine xt_DSCP_info/xt_mark/xt_connmark
+          python3 -c 'import os; [os.unlink(p) for p in ["kernel_src/include/linux/netfilter/xt_dscp.h", "kernel_src/include/linux/netfilter/xt_connmark.h", "kernel_src/include/linux/netfilter/xt_mark.h"] if os.path.exists(p)]'
           echo "=== Restored all 24 case-sensitive netfilter files ==="
 
       - name: Apply & verify SM-T733 Yupik Pro v3.1 patches
