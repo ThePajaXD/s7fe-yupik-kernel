@@ -153,20 +153,20 @@ def patch_arm64_makefile(src: str) -> str:
     )
 
 
-# 12. arch/arm64/boot/dts/vendor/qcom/yupik-gpu.dtsi: Adreno 642L 6 escalones (220 MHz 2D idle -> 645 MHz NOM)
+# 12. arch/arm64/boot/dts/vendor/qcom/yupik-gpu.dtsi: GMU-safe 180-550 MHz + Undervolt SVS + Bus DDR7 2133 MHz TURBO + Hardware NAP
 NEW_GPU_BIN_117 = """\t\t\tqcom,gpu-pwrlevels-2 {
 \t\t\t\t#address-cells = <1>;
 \t\t\t\t#size-cells = <0>;
 
 \t\t\t\tqcom,speed-bin = <117>;
-\t\t\t\tqcom,initial-pwrlevel = <4>;
+\t\t\t\tqcom,initial-pwrlevel = <3>;
 
 \t\t\t\tqcom,gpu-pwrlevel@0 {
 \t\t\t\t\treg = <0>;
-\t\t\t\t\tqcom,gpu-freq = <645000000>;
-\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_NOM>;
+\t\t\t\t\tqcom,gpu-freq = <550000000>;
+\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_SVS>;
 
-\t\t\t\t\tqcom,bus-freq-ddr7 = <10>;
+\t\t\t\t\tqcom,bus-freq-ddr7 = <11>;
 \t\t\t\t\tqcom,bus-min-ddr7 = <9>;
 \t\t\t\t\tqcom,bus-max-ddr7 = <11>;
 
@@ -179,44 +179,12 @@ NEW_GPU_BIN_117 = """\t\t\tqcom,gpu-pwrlevels-2 {
 
 \t\t\t\tqcom,gpu-pwrlevel@1 {
 \t\t\t\t\treg = <1>;
-\t\t\t\t\tqcom,gpu-freq = <608000000>;
-\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_SVS_L2>;
-
-\t\t\t\t\tqcom,bus-freq-ddr7 = <10>;
-\t\t\t\t\tqcom,bus-min-ddr7 = <9>;
-\t\t\t\t\tqcom,bus-max-ddr7 = <11>;
-
-\t\t\t\t\tqcom,bus-freq-ddr8 = <8>;
-\t\t\t\t\tqcom,bus-min-ddr8 = <7>;
-\t\t\t\t\tqcom,bus-max-ddr8 = <10>;
-
-\t\t\t\t\tqcom,acd-level = <0x802B5FFD>;
-\t\t\t\t};
-
-\t\t\t\tqcom,gpu-pwrlevel@2 {
-\t\t\t\t\treg = <2>;
-\t\t\t\t\tqcom,gpu-freq = <550000000>;
-\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
-
-\t\t\t\t\tqcom,bus-freq-ddr7 = <9>;
-\t\t\t\t\tqcom,bus-min-ddr7 = <8>;
-\t\t\t\t\tqcom,bus-max-ddr7 = <11>;
-
-\t\t\t\t\tqcom,bus-freq-ddr8 = <7>;
-\t\t\t\t\tqcom,bus-min-ddr8 = <6>;
-\t\t\t\t\tqcom,bus-max-ddr8 = <9>;
-
-\t\t\t\t\tqcom,acd-level = <0x802B5FFD>;
-\t\t\t\t};
-
-\t\t\t\tqcom,gpu-pwrlevel@3 {
-\t\t\t\t\treg = <3>;
 \t\t\t\t\tqcom,gpu-freq = <450000000>;
-\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_SVS>;
+\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
 
-\t\t\t\t\tqcom,bus-freq-ddr7 = <6>;
+\t\t\t\t\tqcom,bus-freq-ddr7 = <7>;
 \t\t\t\t\tqcom,bus-min-ddr7 = <5>;
-\t\t\t\t\tqcom,bus-max-ddr7 = <10>;
+\t\t\t\t\tqcom,bus-max-ddr7 = <11>;
 
 \t\t\t\t\tqcom,bus-freq-ddr8 = <6>;
 \t\t\t\t\tqcom,bus-min-ddr8 = <6>;
@@ -225,10 +193,10 @@ NEW_GPU_BIN_117 = """\t\t\tqcom,gpu-pwrlevels-2 {
 \t\t\t\t\tqcom,acd-level = <0x802B5FFD>;
 \t\t\t\t};
 
-\t\t\t\tqcom,gpu-pwrlevel@4 {
-\t\t\t\t\treg = <4>;
+\t\t\t\tqcom,gpu-pwrlevel@2 {
+\t\t\t\t\treg = <2>;
 \t\t\t\t\tqcom,gpu-freq = <315000000>;
-\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_MIN_SVS>;
 
 \t\t\t\t\tqcom,bus-freq-ddr7 = <3>;
 \t\t\t\t\tqcom,bus-min-ddr7 = <2>;
@@ -241,14 +209,14 @@ NEW_GPU_BIN_117 = """\t\t\tqcom,gpu-pwrlevels-2 {
 \t\t\t\t\tqcom,acd-level = <0x882F5FFD>;
 \t\t\t\t};
 
-\t\t\t\tqcom,gpu-pwrlevel@5 {
-\t\t\t\t\treg = <5>;
-\t\t\t\t\tqcom,gpu-freq = <220000000>;
-\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
+\t\t\t\tqcom,gpu-pwrlevel@3 {
+\t\t\t\t\treg = <3>;
+\t\t\t\t\tqcom,gpu-freq = <180000000>;
+\t\t\t\t\tqcom,level = <RPMH_REGULATOR_LEVEL_MIN_SVS>;
 
 \t\t\t\t\tqcom,bus-freq-ddr7 = <2>;
 \t\t\t\t\tqcom,bus-min-ddr7 = <1>;
-\t\t\t\t\tqcom,bus-max-ddr7 = <6>;
+\t\t\t\t\tqcom,bus-max-ddr7 = <8>;
 
 \t\t\t\t\tqcom,bus-freq-ddr8 = <2>;
 \t\t\t\t\tqcom,bus-min-ddr8 = <1>;
@@ -260,6 +228,7 @@ NEW_GPU_BIN_117 = """\t\t\tqcom,gpu-pwrlevels-2 {
 
 
 def patch_yupik_gpu(src: str) -> str:
+    src = src.replace("\t\tqcom,no-nap;\n", "")
     pattern = re.compile(
         r"\t\t\tqcom,gpu-pwrlevels-2\s*\{.*?\n\t\t\t\};\n(?=\t\t\tqcom,gpu-pwrlevels-3)",
         re.DOTALL,
