@@ -1,4 +1,4 @@
-name: Build SM-T733 Yupik Pro v3.1 Kernel
+name: Build SM-T733 Yupik Pro v3.2 Kernel
 
 on:
   push:
@@ -25,10 +25,10 @@ jobs:
             zip curl wget git ccache lz4 liblz4-tool \
             device-tree-compiler binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu
 
-      - name: Clone official SM-T733 5.4.254 kernel & Android Clang r416183b
+      - name: Clone official SM-T733 5.4.254 kernel & exact Samsung Clang 11.0.2 (6877366 / r383902b1)
         run: |
           git clone --depth=1 https://github.com/ssch71/android_kernel_samsung_gts7fewifi_SM7325.git kernel_src &
-          git clone --depth=1 -b lineage-20.0 https://github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b.git "$HOME/clang" &
+          git clone --depth=1 -b 11.0 https://github.com/prorooter007/android_prebuilts_clang_host_linux-x86_clang-6877366.git "$HOME/clang" &
           wait
           "$HOME/clang/bin/clang" --version
           echo "$HOME/clang/bin" >> $GITHUB_PATH
@@ -51,11 +51,10 @@ jobs:
             net/netfilter/xt_RATEEST.c net/netfilter/xt_rateest.c; do
             curl -fsSL "$BASE/$f" -o "kernel_src/$f"
           done
-          # Remove 3 stray non-uapi headers present only in ssch71 that redefine xt_DSCP_info/xt_mark/xt_connmark
           python3 -c 'import os; [os.unlink(p) for p in ["kernel_src/include/linux/netfilter/xt_dscp.h", "kernel_src/include/linux/netfilter/xt_connmark.h", "kernel_src/include/linux/netfilter/xt_mark.h"] if os.path.exists(p)]'
           echo "=== Restored all 24 case-sensitive netfilter files ==="
 
-      - name: Apply & verify SM-T733 Yupik Pro v3.1 patches
+      - name: Apply & verify SM-T733 Yupik Pro v3.2 patches
         run: |
           python3 patches/apply_s7fe_patches.py kernel_src
 
@@ -67,13 +66,21 @@ jobs:
           DTC_BIN="$(pwd)/tools/dtc"
           [ ! -x "$DTC_BIN" ] && DTC_BIN="$(which dtc)"
 
+          # Note: Clang 11.0.2 uses LLVM=1 LLVM_IAS=1 (or GNU gas via CROSS_COMPILE if IAS disabled in arch/arm64)
           MAKE_ARGS=(
             O=out
             ARCH=arm64
-            LLVM=1
+            CC=clang
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            STRIP=llvm-strip
             DISABLE_WRAPPER=1
             CLANG_TRIPLE=aarch64-linux-gnu-
             CROSS_COMPILE=aarch64-linux-gnu-
+            LOCALVERSION=
             DTC_EXT="$DTC_BIN"
             CONFIG_BUILD_ARM64_DT_OVERLAY=y
             CONFIG_SECTION_MISMATCH_WARN_ONLY=y
@@ -81,10 +88,14 @@ jobs:
 
           make "${MAKE_ARGS[@]}" vendor/gts7fewifi_eur_open_defconfig
 
-          echo "=== VERIFYING UTS_RELEASE & KEY CONFIGS ==="
-          grep -E "CONFIG_(LOCALVERSION|CPU_IDLE_GOV_TEO|TCP_CONG_BBR|DEFAULT_TCP_CONG|LTO_CLANG)" out/.config
+          echo "=== VERIFYING UTS_RELEASE, COMPILER & KEY CONFIGS ==="
+          grep -E "CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LOCALVERSION|CPU_IDLE_GOV_TEO|WQ_POWER_EFFICIENT_DEFAULT|TCP_CONG_BBR|DEFAULT_TCP_CONG|LTO_CLANG|CFI_CLANG|CFI_PERMISSIVE)" out/.config
 
           make "${MAKE_ARGS[@]}" KCFLAGS="-Wno-error" -j$(nproc --all) Image dtbs 2>&1 | tee build.log
+
+          echo "=== STRICT VERMAGIC GATE (ZERO '+' ALLOWED) ==="
+          cat out/include/generated/utsrelease.h
+          grep -qx '#define UTS_RELEASE "5.4.254-qgki-28692233-abT733XXS9DYF1"' out/include/generated/utsrelease.h
 
       - name: Collect & Package Artifacts (Image + yupik.dtb + dtbo.img)
         working-directory: kernel_src
@@ -112,7 +123,7 @@ jobs:
       - name: Upload Compiled Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SM-T733_YupikPro_v31_Artifacts
+          name: SM-T733_YupikPro_v32_Artifacts
           path: dist/*
           retention-days: 14
 
