@@ -1,4 +1,4 @@
-name: Build SM-T733 Yupik Pro v3.2 Kernel
+name: Build SM-T733 Yupik Pro v3.3 Kernel
 
 on:
   push:
@@ -89,7 +89,7 @@ jobs:
           make "${MAKE_ARGS[@]}" vendor/gts7fewifi_eur_open_defconfig
 
           echo "=== VERIFYING UTS_RELEASE, COMPILER & KEY CONFIGS ==="
-          grep -E "CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LOCALVERSION|CPU_IDLE_GOV_TEO|WQ_POWER_EFFICIENT_DEFAULT|TCP_CONG_BBR|DEFAULT_TCP_CONG|LTO_CLANG|CFI_CLANG|CFI_PERMISSIVE)" out/.config
+          grep -E "CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LOCALVERSION|CPU_IDLE_GOV_TEO|WQ_POWER_EFFICIENT_DEFAULT|NET_SCH_FQ|DEFAULT_NET_SCH|TCP_CONG_BBR|DEFAULT_TCP_CONG|LTO_CLANG|CFI_CLANG|CFI_PERMISSIVE)" out/.config
 
           make "${MAKE_ARGS[@]}" KCFLAGS="-Wno-error" -j$(nproc --all) Image dtbs 2>&1 | tee build.log
 
@@ -123,7 +123,7 @@ jobs:
       - name: Upload Compiled Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SM-T733_YupikPro_v32_Artifacts
+          name: SM-T733_YupikPro_v33_Artifacts
           path: dist/*
           retention-days: 14
 
