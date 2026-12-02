@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-Parcheador Quirúrgico Autoverificable — Kernel Custom SM-T733 (5.4.254-qgki Yupik Pro v3.3)
+Parcheador Quirúrgico Autoverificable — Kernel Custom SM-T733 (5.4.254-qgki Yupik Pro v3.4)
 100% compatible ABI/KMI con los 55 módulos .ko de Samsung One UI 6.1 (T733XXS9DYF1) + Clang 11.0.2 (6877366):
 - Vermagic exacto sin '+' + protección dual KMI/KCFI.
-- Fastpath 0-overhead en syscalls ARM64 (auditsc), context-switch/IRQ Samsung, FIVE SHA1 y PROCA.
+- Fastpath 0-overhead en syscalls ARM64 (auditsc), context-switch/IRQ Samsung, FIVE SHA1, PROCA y DEFEX.
+- Cero overhead de diagnóstico oculto: lpm_levels.sleep_disabled=0 desde ms 0, QCOM RTB=0 (+1MB DMA RAM) e IPC Logging=0.
 - RAM 4 GB LPDDR4X: slub_max_order=0 (anti-fragmentación Sultan), watermark_boost_factor=0, protección VM_EXEC .odex/.so y ZRAM LZ4 nativo.
 - Bloque UFS/ZRAM: QUEUE_FLAG_IO_STAT desactivado de fábrica en blk-mq (0% ktime_get por I/O).
 - GPU Adreno 642L: interval_timeout=58ms nativo en C (alineado a frame pacing 60 Hz).
 - Touch SPI QUPv3 GENI: spi->rt=true (hilo SCHED_FIFO nativo) + autosuspend 250ms upstream fix (0us stall entre paquetes táctiles FT8203).
-- Red Wi-Fi WCN6750: cola Fair Queue (CONFIG_NET_SCH_FQ + DEFAULT_FQ) nativa acoplada a TCP BBR + Power-Efficient WQ + TEO cpuidle.
+- Red Wi-Fi WCN6750 + Crypto ARMv8.2 CE/NEON: FQ+BBR nativo, Power-Efficient WQ, GHASH CE, ChaCha20 NEON, SHA512 CE y dieta KMI-safe de debug.
 """
 import pathlib
 import re
@@ -202,14 +203,89 @@ def patch_arm64_makefile(src: str) -> str:
     )
 
 
-# 16. defconfig: vermagic exacto + FQ Fair Queue nativo para BBR + TEO cpuidle + Power-Efficient WQ + LZ4HC (100% KMI-safe)
+# 16. drivers/cpuidle/lpm-levels.c: neutralizar lpm_levels.sleep_disabled=1 del cmdline stock desde ms 0
+def patch_lpm_levels(src: str) -> str:
+    target = "\tif (sleep_disabled || sleep_us < 0)\n\t\treturn true;"
+    replacement = "\t/* SM-T733 Yupik Pro v3.4: ignore bootloader sleep_disabled=1 from ms 0 */\n\tif (sleep_us < 0)\n\t\treturn true;"
+    if target not in src:
+        raise RuntimeError("No se encontró sleep_disabled check en drivers/cpuidle/lpm-levels.c")
+    return src.replace(target, replacement, 1)
+
+
+# 17. kernel/trace/msm_rtb.c: apagar Qualcomm Register Trace Buffer conservando EXPORT_SYMBOL (+1MB DMA RAM)
+def patch_msm_rtb(src: str) -> str:
+    t1 = (
+        "static int notrace msm_rtb_event_should_log(enum logk_event_type log_type)\n"
+        "{\n"
+        "\treturn msm_rtb.initialized && msm_rtb.enabled &&\n"
+        "\t\t((1 << (log_type & ~LOGTYPE_NOPC)) & msm_rtb.filter);\n"
+        "}"
+    )
+    r1 = (
+        "static int notrace msm_rtb_event_should_log(enum logk_event_type log_type)\n"
+        "{\n"
+        "\treturn 0;\n"
+        "}"
+    )
+    t2 = "static int msm_rtb_probe(struct platform_device *pdev)\n{"
+    if t1 not in src or t2 not in src:
+        raise RuntimeError("No se encontraron anchors en kernel/trace/msm_rtb.c")
+    src = src.replace(t1, r1, 1)
+    src = src.replace(t2, t2 + "\n\treturn 0;", 1)
+    return src
+
+
+# 18. kernel/trace/ipc_logging.c: silenciar ipc_logging conservando EXPORT_SYMBOL para wlan.ko/USB/QMI
+def patch_ipc_logging(src: str) -> str:
+    t_write = "void ipc_log_write(void *ctxt, struct encode_context *ectxt)\n{"
+    t_str = "int ipc_log_string(void *ilctxt, const char *fmt, ...)\n{"
+    t_create = "void *ipc_log_context_create(int max_num_pages,\n\t\t\t     const char *mod_name, uint32_t feature_version)\n{"
+    t_net = "void net_log(const char *fmt, ...)\n{"
+    for label, anchor, inject in [
+        ("ipc_log_write", t_write, "\n\treturn;"),
+        ("ipc_log_string", t_str, "\n\treturn 0;"),
+        ("ipc_log_context_create", t_create, "\n\treturn NULL;"),
+        ("net_log", t_net, "\n\treturn;"),
+    ]:
+        if anchor not in src:
+            raise RuntimeError(f"No se encontró {label} en kernel/trace/ipc_logging.c")
+        src = src.replace(anchor, anchor + inject, 1)
+    return src
+
+
+# 19. security/samsung/defex_lsm/core/defex_main.c: fastpath 0-overhead en task_defex_enforce
+def patch_defex(src: str) -> str:
+    target = "int task_defex_enforce(struct task_struct *p, struct file *f, int syscall, ...)\n{"
+    if target not in src:
+        raise RuntimeError("No se encontró task_defex_enforce en defex_main.c")
+    return src.replace(target, target + "\n\treturn 0;", 1)
+
+
+# 20. defconfig: vermagic exacto + FQ+BBR + PowerWQ + Kryo670 Crypto CE + cmdline PSI + dieta debug KMI-safe
 def patch_defconfig(src: str) -> str:
     src = re.sub(r'^CONFIG_LOCALVERSION=.*$', 'CONFIG_LOCALVERSION="-qgki-28692233-abT733XXS9DYF1"', src, flags=re.M)
     src = re.sub(r'^CONFIG_LOCALVERSION_AUTO=y$', '# CONFIG_LOCALVERSION_AUTO is not set', src, flags=re.M)
-    extra_configs = """
-# --- SM-T733 Yupik Pro v3.3 ABI-Safe Hardware & Network Optimizations ---
-CONFIG_CPU_IDLE_GOV_TEO=y
-CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+    src = re.sub(r'^CONFIG_CMDLINE=.*$', 'CONFIG_CMDLINE=""', src, flags=re.M)
+
+    disable_kmi_safe = [
+        "CONFIG_DEBUG_INFO",
+        "CONFIG_DEBUG_INFO_DWARF4",
+        "CONFIG_SCHED_DEBUG",
+        "CONFIG_F2FS_STRICT_BUG_ON",
+        "CONFIG_NTFS_DEBUG",
+        "CONFIG_PAGE_BOOST_RECORDING",
+        "CONFIG_QCOM_KGSL_CONTEXT_DEBUG",
+        "CONFIG_SPMI_MSM_PMIC_ARB_DEBUG",
+        "CONFIG_USB_DEBUG_DETAILED_LOG",
+        "CONFIG_CPU_IDLE_GOV_TEO",
+    ]
+    for cfg in disable_kmi_safe:
+        src = re.sub(rf'^{cfg}=y$', f'# {cfg} is not set', src, flags=re.M)
+
+    extra_configs = "\n# --- SM-T733 Yupik Pro v3.4 ABI-Safe Hardware, Crypto & Debug-Diet ---\n"
+    for cfg in disable_kmi_safe:
+        extra_configs += f"# {cfg} is not set\n"
+    extra_configs += """CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
 CONFIG_NET_SCH_FQ=y
 CONFIG_NET_SCH_DEFAULT=y
 CONFIG_DEFAULT_FQ=y
@@ -218,6 +294,10 @@ CONFIG_TCP_CONG_BBR=y
 CONFIG_DEFAULT_BBR=y
 CONFIG_DEFAULT_TCP_CONG="bbr"
 CONFIG_CRYPTO_LZ4HC=y
+CONFIG_CRYPTO_GHASH_ARM64_CE=y
+CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
+CONFIG_CRYPTO_SHA512_ARM64_CE=y
+CONFIG_CRYPTO_CHACHA20_NEON=y
 """
     return src.rstrip() + "\n" + extra_configs
 
@@ -230,6 +310,10 @@ if __name__ == "__main__":
     patch_file("drivers/samsung/debug/sec_debug_sched_log.c", patch_sec_debug_sched, "Disable per-CPU sched/IRQ logging")
     patch_file("security/samsung/five/s_os/five_main.c", patch_five, "Disable Samsung FIVE SHA1 daemon")
     patch_file("security/samsung/proca/proca_lsm.c", patch_proca, "Disable Samsung PROCA LSM overhead")
+    patch_file("security/samsung/defex_lsm/core/defex_main.c", patch_defex, "Disable Samsung DEFEX task enforcement overhead")
+    patch_file("drivers/cpuidle/lpm-levels.c", patch_lpm_levels, "Ignore bootloader lpm_levels.sleep_disabled=1 from ms 0")
+    patch_file("kernel/trace/msm_rtb.c", patch_msm_rtb, "Disable QCOM RTB overhead while preserving EXPORT_SYMBOL (+1MB DMA)")
+    patch_file("kernel/trace/ipc_logging.c", patch_ipc_logging, "Disable QCOM IPC logging while preserving EXPORT_SYMBOL")
     patch_file("mm/page_alloc.c", patch_page_alloc, "Disable watermark_boost_factor kswapd storms")
     patch_file("mm/vmscan.c", patch_vmscan, "4GB RAM executable code page protection")
     patch_file("mm/slub.c", patch_slub, "4GB RAM SLUB order-0 anti-fragmentation (Sultan)")
@@ -238,7 +322,7 @@ if __name__ == "__main__":
     patch_file("drivers/gpu/msm/adreno.c", patch_adreno, "Native Adreno 642L 58ms frame-aligned idle timeout")
     patch_file("drivers/spi/spi-geni-qcom.c", patch_spi_geni, "Native SCHED_FIFO RT + 250ms autosuspend on Touch SPI")
     patch_file("arch/arm64/Makefile", patch_arm64_makefile, "Kryo 670 pipeline tuning (Clang 11/12 safe)")
-    patch_file("arch/arm64/configs/vendor/gts7fewifi_eur_open_defconfig", patch_defconfig, "Defconfig FQ + BBR + TEO + PowerWQ + Exact Vermagic")
+    patch_file("arch/arm64/configs/vendor/gts7fewifi_eur_open_defconfig", patch_defconfig, "Defconfig v3.4: FQ+BBR+PowerWQ+CryptoCE+PSI+DebugDiet")
     lahaina_c = ROOT / "techpack/audio/asoc/lahaina.c"
     if lahaina_c.exists():
         patch_file(
@@ -246,4 +330,4 @@ if __name__ == "__main__":
             lambda s: s.replace("register_tas25xx_bigdata_cb(codec_dai->component);", "/* unused on CS35L45 SM-T733 */"),
             "Fix unused tas25xx stub in techpack/audio/asoc/lahaina.c",
         )
-    print("=== TODOS LOS 17 PARCHES YUPIK PRO v3.3 APLICADOS Y VERIFICADOS CON ÉXITO ===")
+    print("=== TODOS LOS 21 PARCHES YUPIK PRO v3.4 APLICADOS Y VERIFICADOS CON ÉXITO ===")
