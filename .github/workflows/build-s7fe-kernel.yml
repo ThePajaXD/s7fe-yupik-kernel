@@ -1,4 +1,4 @@
-name: Build SM-T733 Yupik Pro v3.4 Kernel
+name: Build SM-T733 Yupik Pro v3.5 Kernel
 
 on:
   push:
@@ -54,7 +54,7 @@ jobs:
           python3 -c 'import os; [os.unlink(p) for p in ["kernel_src/include/linux/netfilter/xt_dscp.h", "kernel_src/include/linux/netfilter/xt_connmark.h", "kernel_src/include/linux/netfilter/xt_mark.h"] if os.path.exists(p)]'
           echo "=== Restored all 24 case-sensitive netfilter files ==="
 
-      - name: Apply & verify SM-T733 Yupik Pro v3.4 patches
+      - name: Apply & verify SM-T733 Yupik Pro v3.5 patches
         run: |
           python3 patches/apply_s7fe_patches.py kernel_src
 
@@ -89,7 +89,7 @@ jobs:
           make "${MAKE_ARGS[@]}" vendor/gts7fewifi_eur_open_defconfig
 
           echo "=== VERIFYING UTS_RELEASE, COMPILER & KEY CONFIGS ==="
-          grep -E "CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LOCALVERSION|CMDLINE|DEBUG_INFO|SCHED_DEBUG|F2FS_STRICT_BUG_ON|WQ_POWER_EFFICIENT_DEFAULT|NET_SCH_FQ|DEFAULT_NET_SCH|TCP_CONG_BBR|DEFAULT_TCP_CONG|CRYPTO_GHASH_ARM64_CE|CRYPTO_CHACHA20_NEON|LTO_CLANG|THINLTO|CFI_CLANG|CFI_PERMISSIVE)" out/.config
+          grep -E "CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LOCALVERSION|CMDLINE|DEBUG_INFO|SCHED_DEBUG|F2FS_STRICT_BUG_ON|DIRECT_RECLAIM_FILE_PAGES_ONLY|MSM_GPI_DMA_DEBUG|KERNEL_MODE_NEON_DEBUG|SEC_DEBUG_APPS_CLK_LOGGING|SAMSUNG_LMKD_DEBUG|WQ_POWER_EFFICIENT_DEFAULT|NET_SCH_FQ|DEFAULT_NET_SCH|TCP_CONG_BBR|DEFAULT_TCP_CONG|CRYPTO_GHASH_ARM64_CE|CRYPTO_CHACHA20_NEON|CRYPTO_AES_ARM64_NEON_BLK|CRYPTO_NHPOLY1305_NEON|SPI_MSM_GENI|LTO_CLANG|THINLTO|CFI_CLANG|CFI_PERMISSIVE)" out/.config
 
           make "${MAKE_ARGS[@]}" KCFLAGS="-Wno-error" -j$(nproc --all) Image dtbs 2>&1 | tee build.log
 
@@ -123,7 +123,7 @@ jobs:
       - name: Upload Compiled Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SM-T733_YupikPro_v34_Artifacts
+          name: SM-T733_YupikPro_v35_Artifacts
           path: dist/*
           retention-days: 14
 

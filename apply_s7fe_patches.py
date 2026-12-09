@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Parcheador Quirúrgico Autoverificable — Kernel Custom SM-T733 (5.4.254-qgki Yupik Pro v3.4)
+Parcheador Quirúrgico Autoverificable — Kernel Custom SM-T733 (5.4.254-qgki Yupik Pro v3.5)
 100% compatible ABI/KMI con los 55 módulos .ko de Samsung One UI 6.1 (T733XXS9DYF1) + Clang 11.0.2 (6877366):
 - Vermagic exacto sin '+' + protección dual KMI/KCFI.
 - Fastpath 0-overhead en syscalls ARM64 (auditsc), context-switch/IRQ Samsung, FIVE SHA1, PROCA y DEFEX.
 - Cero overhead de diagnóstico oculto: lpm_levels.sleep_disabled=0 desde ms 0, QCOM RTB=0 (+1MB DMA RAM) e IPC Logging=0.
-- RAM 4 GB LPDDR4X: slub_max_order=0 (anti-fragmentación Sultan), watermark_boost_factor=0, protección VM_EXEC .odex/.so y ZRAM LZ4 nativo.
+- RAM 4 GB LPDDR4X: slub_max_order=0 (anti-fragmentación Sultan), watermark_boost_factor=0 y ZRAM LZ4 nativo.
 - Bloque UFS/ZRAM: QUEUE_FLAG_IO_STAT desactivado de fábrica en blk-mq (0% ktime_get por I/O).
 - GPU Adreno 642L: interval_timeout=58ms nativo en C (alineado a frame pacing 60 Hz).
-- Touch SPI QUPv3 GENI: spi->rt=true (hilo SCHED_FIFO nativo) + autosuspend 250ms upstream fix (0us stall entre paquetes táctiles FT8203).
-- Red Wi-Fi WCN6750 + Crypto ARMv8.2 CE/NEON: FQ+BBR nativo, Power-Efficient WQ, GHASH CE, ChaCha20 NEON, SHA512 CE y dieta KMI-safe de debug.
+- Touch SPI QUPv3 GENI (spi-msm-geni): spi->rt=true forzado (hilo SCHED_FIFO RT nativo para Touch FT8203 spi1).
+- Red Wi-Fi WCN6750 + Crypto ARMv8.2 CE/NEON: FQ+BBR nativo, Power-Efficient WQ, GHASH CE, AES NEON, ChaCha20 NEON, NHPoly1305 NEON, SHA512 CE y dieta KMI-safe de debug.
 """
 import pathlib
 import re
@@ -122,20 +122,6 @@ def patch_page_alloc(src: str) -> str:
     return src.replace(target, replacement, 1)
 
 
-# 9. mm/vmscan.c: proteger páginas ejecutables limpias (.odex/.so de juegos, launcher y notas) en 4 GB RAM
-def patch_vmscan(src: str) -> str:
-    anchor = "\t/* Reclaim if clean, defer dirty pages to writeback */\n\tif (referenced_page && !PageSwapBacked(page))\n\t\treturn PAGEREF_RECLAIM_CLEAN;"
-    inject = (
-        "\t/* S7FE 4GB Tuning (Sultan/arter97): spare mapped .odex/.so code pages one extra LRU pass */\n"
-        "\tif ((vm_flags & VM_EXEC) && !PageSwapBacked(page))\n"
-        "\t\treturn PAGEREF_KEEP;\n\n"
-        + anchor
-    )
-    if anchor not in src:
-        raise RuntimeError("No se encontró anchor PAGEREF_RECLAIM_CLEAN en mm/vmscan.c")
-    return src.replace(anchor, inject, 1)
-
-
 # 10. mm/slub.c: slub_max_order = 0 (optimización Sultan para 4 GB RAM: evita stalls de compactación order-3 y reduce SUnreclaim)
 def patch_slub(src: str) -> str:
     target = "static unsigned int slub_max_order = PAGE_ALLOC_COSTLY_ORDER;"
@@ -172,22 +158,21 @@ def patch_adreno(src: str) -> str:
     return src.replace(target, replacement, 1)
 
 
-# 14. drivers/spi/spi-geni-qcom.c: hilo SPI SCHED_FIFO Real-Time + autosuspend 250ms upstream (0us stall en Touch FT8203)
-def patch_spi_geni(src: str) -> str:
-    target = "\tspi->auto_runtime_pm = true;\n\tspi->handle_err = handle_fifo_timeout;\n\tspi->set_cs = spi_geni_set_cs;\n\n\tinit_completion(&mas->xfer_done);\n\tspin_lock_init(&mas->lock);\n\tpm_runtime_enable(&pdev->dev);"
+# 14. drivers/spi/spi-msm-geni.c: forzar hilo SPI SCHED_FIFO Real-Time en controlador activo (Touch FT8203 spi1)
+def patch_spi_msm_geni(src: str) -> str:
+    target = (
+        '\trt_pri = of_property_read_bool(pdev->dev.of_node, "qcom,rt");\n'
+        "\tif (rt_pri)\n"
+        "\t\tspi->rt = true;"
+    )
     replacement = (
-        "\tspi->auto_runtime_pm = true;\n"
-        "\tspi->rt = true;\n"
-        "\tspi->handle_err = handle_fifo_timeout;\n"
-        "\tspi->set_cs = spi_geni_set_cs;\n\n"
-        "\tinit_completion(&mas->xfer_done);\n"
-        "\tspin_lock_init(&mas->lock);\n"
-        "\tpm_runtime_set_autosuspend_delay(&pdev->dev, 250);\n"
-        "\tpm_runtime_use_autosuspend(&pdev->dev);\n"
-        "\tpm_runtime_enable(&pdev->dev);"
+        '\trt_pri = of_property_read_bool(pdev->dev.of_node, "qcom,rt");\n'
+        "\t/* SM-T733 Yupik Pro v3.5: force SCHED_FIFO RT worker on active spi-msm-geni (Touch FT8203 spi1) */\n"
+        "\t(void)rt_pri;\n"
+        "\tspi->rt = true;"
     )
     if target not in src:
-        raise RuntimeError("No se encontró bloque spi_geni_probe en drivers/spi/spi-geni-qcom.c")
+        raise RuntimeError("No se encontró bloque rt_pri en drivers/spi/spi-msm-geni.c")
     return src.replace(target, replacement, 1)
 
 
@@ -278,11 +263,19 @@ def patch_defconfig(src: str) -> str:
         "CONFIG_SPMI_MSM_PMIC_ARB_DEBUG",
         "CONFIG_USB_DEBUG_DETAILED_LOG",
         "CONFIG_CPU_IDLE_GOV_TEO",
+        "CONFIG_DIRECT_RECLAIM_FILE_PAGES_ONLY",
+        "CONFIG_MSM_GPI_DMA_DEBUG",
+        "CONFIG_KERNEL_MODE_NEON_DEBUG",
+        "CONFIG_SEC_DEBUG_APPS_CLK_LOGGING",
+        "CONFIG_SAMSUNG_LMKD_DEBUG",
     ]
     for cfg in disable_kmi_safe:
         src = re.sub(rf'^{cfg}=y$', f'# {cfg} is not set', src, flags=re.M)
 
-    extra_configs = "\n# --- SM-T733 Yupik Pro v3.4 ABI-Safe Hardware, Crypto & Debug-Diet ---\n"
+    for cfg in ("CONFIG_CRYPTO_AES_ARM64_NEON_BLK", "CONFIG_CRYPTO_NHPOLY1305_NEON"):
+        src = re.sub(rf'^(?:# {cfg} is not set|{cfg}=.*)\n?', '', src, flags=re.M)
+
+    extra_configs = "\n# --- SM-T733 Yupik Pro v3.5 ABI-Safe Hardware, Crypto & Debug-Diet ---\n"
     for cfg in disable_kmi_safe:
         extra_configs += f"# {cfg} is not set\n"
     extra_configs += """CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
@@ -296,8 +289,10 @@ CONFIG_DEFAULT_TCP_CONG="bbr"
 CONFIG_CRYPTO_LZ4HC=y
 CONFIG_CRYPTO_GHASH_ARM64_CE=y
 CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
+CONFIG_CRYPTO_AES_ARM64_NEON_BLK=y
 CONFIG_CRYPTO_SHA512_ARM64_CE=y
 CONFIG_CRYPTO_CHACHA20_NEON=y
+CONFIG_CRYPTO_NHPOLY1305_NEON=y
 """
     return src.rstrip() + "\n" + extra_configs
 
@@ -315,14 +310,13 @@ if __name__ == "__main__":
     patch_file("kernel/trace/msm_rtb.c", patch_msm_rtb, "Disable QCOM RTB overhead while preserving EXPORT_SYMBOL (+1MB DMA)")
     patch_file("kernel/trace/ipc_logging.c", patch_ipc_logging, "Disable QCOM IPC logging while preserving EXPORT_SYMBOL")
     patch_file("mm/page_alloc.c", patch_page_alloc, "Disable watermark_boost_factor kswapd storms")
-    patch_file("mm/vmscan.c", patch_vmscan, "4GB RAM executable code page protection")
     patch_file("mm/slub.c", patch_slub, "4GB RAM SLUB order-0 anti-fragmentation (Sultan)")
     patch_file("drivers/block/zram/zram_drv.c", patch_zram, "Default ZRAM compressor to ARM64 LZ4")
     patch_file("block/blk-mq.c", patch_blk_mq, "Disable per-I/O blk-mq iostats overhead by default")
     patch_file("drivers/gpu/msm/adreno.c", patch_adreno, "Native Adreno 642L 58ms frame-aligned idle timeout")
-    patch_file("drivers/spi/spi-geni-qcom.c", patch_spi_geni, "Native SCHED_FIFO RT + 250ms autosuspend on Touch SPI")
+    patch_file("drivers/spi/spi-msm-geni.c", patch_spi_msm_geni, "Force SCHED_FIFO RT worker on active spi-msm-geni (Touch FT8203 spi1)")
     patch_file("arch/arm64/Makefile", patch_arm64_makefile, "Kryo 670 pipeline tuning (Clang 11/12 safe)")
-    patch_file("arch/arm64/configs/vendor/gts7fewifi_eur_open_defconfig", patch_defconfig, "Defconfig v3.4: FQ+BBR+PowerWQ+CryptoCE+PSI+DebugDiet")
+    patch_file("arch/arm64/configs/vendor/gts7fewifi_eur_open_defconfig", patch_defconfig, "Defconfig v3.5: FQ+BBR+PowerWQ+CryptoNEON+PSI+DebugDiet")
     lahaina_c = ROOT / "techpack/audio/asoc/lahaina.c"
     if lahaina_c.exists():
         patch_file(
@@ -330,4 +324,4 @@ if __name__ == "__main__":
             lambda s: s.replace("register_tas25xx_bigdata_cb(codec_dai->component);", "/* unused on CS35L45 SM-T733 */"),
             "Fix unused tas25xx stub in techpack/audio/asoc/lahaina.c",
         )
-    print("=== TODOS LOS 21 PARCHES YUPIK PRO v3.4 APLICADOS Y VERIFICADOS CON ÉXITO ===")
+    print("=== TODOS LOS 20 PARCHES YUPIK PRO v3.5 APLICADOS Y VERIFICADOS CON ÉXITO ===")
