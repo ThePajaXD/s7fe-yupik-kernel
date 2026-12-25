@@ -1,0 +1,39 @@
+name: Bug / Regresión de Kernel
+description: Reportar bootloop, fallo de módulo .ko, regresión térmica/rendimiento o fallo de CI.
+title: "[Bug]: "
+labels: [ "bug" ]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Versión / Commit / Release
+      placeholder: "v3.5 (08e8cd9)"
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware y Magisk
+      value: "One UI 6.1 T733XXS9DYF1 / Magisk 30.7"
+    validations:
+      required: true
+  - type: checkboxes
+    id: abi_checks
+    attributes:
+      label: Verificaciones previas
+      options:
+        - label: "`uname -r` coincide exactamente con `5.4.254-qgki-28692233-abT733XXS9DYF1` (sin `+`)"
+        - label: "`vendor_boot` DTB stock GMU-fused intacto (no flasheado)"
+        - label: "`lsmod` verificado (55/55 módulos `.ko` cargados)"
+  - type: textarea
+    id: details
+    attributes:
+      label: Descripción y pasos para reproducir
+      placeholder: Qué ocurre, cómo reproducirlo y si el rollback a stock lo resuelve.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs relevantes (`dmesg`, `last_kmsg`, `lsmod`, run de CI)
+      render: shell

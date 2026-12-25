@@ -1,9 +1,30 @@
-name: Build SM-T733 Yupik Pro v3.5 Kernel
+name: Build SM-T733 Yupik Pro Kernel
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to publish/update as a GitHub Release (e.g. v3.5)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  KERNEL_VERSION: v3.5
+  ARTIFACT_SUFFIX: v35
+  EXPECTED_UTS_RELEASE: 5.4.254-qgki-28692233-abT733XXS9DYF1
+  EXPECTED_CLANG_VERSION: "110002"
+  UPSTREAM_KERNEL_SHA: 937847ce34f342b703273928a22e330bda1a0c78
+  UPSTREAM_CLANG_SHA: 730a4d0dc0bad4a69ce02382daecdebc126c0a7c
+  UPSTREAM_NETFILTER_SHA: 36b842cf1fc87a989dcc8158a142d7575cee41c1
 
 jobs:
   build-kernel:
@@ -25,17 +46,39 @@ jobs:
             zip curl wget git ccache lz4 liblz4-tool \
             device-tree-compiler binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu
 
-      - name: Clone official SM-T733 5.4.254 kernel & exact Samsung Clang 11.0.2 (6877366 / r383902b1)
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-s7fe-${{ env.UPSTREAM_CLANG_SHA }}-${{ hashFiles('patches/apply_s7fe_patches.py') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-s7fe-${{ env.UPSTREAM_CLANG_SHA }}-${{ hashFiles('patches/apply_s7fe_patches.py') }}-
+            ccache-s7fe-${{ env.UPSTREAM_CLANG_SHA }}-
+
+      - name: Clone pinned SM-T733 5.4.254 kernel & Samsung Clang 11.0.2 (6877366)
         run: |
-          git clone --depth=1 https://github.com/ssch71/android_kernel_samsung_gts7fewifi_SM7325.git kernel_src &
-          git clone --depth=1 -b 11.0 https://github.com/prorooter007/android_prebuilts_clang_host_linux-x86_clang-6877366.git "$HOME/clang" &
+          set -euo pipefail
+          (
+            git init kernel_src
+            git -C kernel_src remote add origin https://github.com/ssch71/android_kernel_samsung_gts7fewifi_SM7325.git
+            git -C kernel_src fetch --depth=1 origin "${UPSTREAM_KERNEL_SHA}"
+            git -C kernel_src checkout --detach FETCH_HEAD
+          ) &
+          (
+            git init "$HOME/clang"
+            git -C "$HOME/clang" remote add origin https://github.com/prorooter007/android_prebuilts_clang_host_linux-x86_clang-6877366.git
+            git -C "$HOME/clang" fetch --depth=1 origin "${UPSTREAM_CLANG_SHA}"
+            git -C "$HOME/clang" checkout --detach FETCH_HEAD
+          ) &
           wait
           "$HOME/clang/bin/clang" --version
-          echo "$HOME/clang/bin" >> $GITHUB_PATH
+          mkdir -p "$HOME/ccache-bin"
+          ln -sf "$(which ccache)" "$HOME/ccache-bin/clang"
 
-      - name: Restore 12 Windows case-collision netfilter pairs from 5.4.254 upstream
+      - name: Restore 12 Windows case-collision netfilter pairs (pinned SHA)
         run: |
-          BASE="https://raw.githubusercontent.com/Simon1511/android_kernel_samsung_sm7325/lineage-22.1"
+          set -euo pipefail
+          BASE="https://raw.githubusercontent.com/Simon1511/android_kernel_samsung_sm7325/${UPSTREAM_NETFILTER_SHA}"
           for f in \
             include/uapi/linux/netfilter/xt_DSCP.h include/uapi/linux/netfilter/xt_dscp.h \
             include/uapi/linux/netfilter/xt_MARK.h include/uapi/linux/netfilter/xt_mark.h \
@@ -52,21 +95,35 @@ jobs:
             curl -fsSL "$BASE/$f" -o "kernel_src/$f"
           done
           python3 -c 'import os; [os.unlink(p) for p in ["kernel_src/include/linux/netfilter/xt_dscp.h", "kernel_src/include/linux/netfilter/xt_connmark.h", "kernel_src/include/linux/netfilter/xt_mark.h"] if os.path.exists(p)]'
-          echo "=== Restored all 24 case-sensitive netfilter files ==="
+          echo "=== Restored all 24 case-sensitive netfilter files (SHA ${UPSTREAM_NETFILTER_SHA:0:12}) ==="
 
-      - name: Apply & verify SM-T733 Yupik Pro v3.5 patches
+      - name: Apply & verify SM-T733 Yupik Pro patches
         run: |
           python3 patches/apply_s7fe_patches.py kernel_src
 
-      - name: Configure & Compile Kernel + DTB + DTBO
+      - name: Configure, Enforce ABI/KMI Gates & Compile Kernel + DTB + DTBO
         working-directory: kernel_src
+        env:
+          CCACHE_DIR: /home/runner/.ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPRESS: "1"
+          CCACHE_COMPRESSLEVEL: "1"
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_SLOPPINESS: time_macros,file_macro,include_file_mtime,include_file_ctime
         run: |
           set -eo pipefail
+          export PATH="$HOME/ccache-bin:$HOME/clang/bin:$PATH"
+          export CCACHE_BASEDIR="$(pwd)"
+          export CCACHE_COMPILERCHECK="string:clang-6877366-${UPSTREAM_CLANG_SHA}"
+
+          which -a clang
+          clang --version
+          ccache -z
+
           find . -type f \( -name "*.sh" -o -name "*.py" -o -name "*.pl" -o -path "./tools/*" -o -path "./scripts/*" \) -exec chmod +x {} + 2>/dev/null || true
           DTC_BIN="$(pwd)/tools/dtc"
           [ ! -x "$DTC_BIN" ] && DTC_BIN="$(which dtc)"
 
-          # Note: Clang 11.0.2 uses LLVM=1 LLVM_IAS=1 (or GNU gas via CROSS_COMPILE if IAS disabled in arch/arm64)
           MAKE_ARGS=(
             O=out
             ARCH=arm64
@@ -88,18 +145,49 @@ jobs:
 
           make "${MAKE_ARGS[@]}" vendor/gts7fewifi_eur_open_defconfig
 
-          echo "=== VERIFYING UTS_RELEASE, COMPILER & KEY CONFIGS ==="
-          grep -E "CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LOCALVERSION|CMDLINE|DEBUG_INFO|SCHED_DEBUG|F2FS_STRICT_BUG_ON|DIRECT_RECLAIM_FILE_PAGES_ONLY|MSM_GPI_DMA_DEBUG|KERNEL_MODE_NEON_DEBUG|SEC_DEBUG_APPS_CLK_LOGGING|SAMSUNG_LMKD_DEBUG|WQ_POWER_EFFICIENT_DEFAULT|NET_SCH_FQ|DEFAULT_NET_SCH|TCP_CONG_BBR|DEFAULT_TCP_CONG|CRYPTO_GHASH_ARM64_CE|CRYPTO_CHACHA20_NEON|CRYPTO_AES_ARM64_NEON_BLK|CRYPTO_NHPOLY1305_NEON|SPI_MSM_GENI|LTO_CLANG|THINLTO|CFI_CLANG|CFI_PERMISSIVE)" out/.config
+          echo "=== STRICT ABI/KMI & COMPILER CONFIG GATE ==="
+          REQUIRED_CONFIGS=(
+            "CONFIG_CLANG_VERSION=${EXPECTED_CLANG_VERSION}"
+            'CONFIG_LTO_CLANG=y'
+            'CONFIG_THINLTO=y'
+            'CONFIG_LOCALVERSION="-qgki-28692233-abT733XXS9DYF1"'
+            '# CONFIG_LOCALVERSION_AUTO is not set'
+            'CONFIG_AUDITSYSCALL=y'
+            'CONFIG_FTRACE=y'
+            'CONFIG_F2FS_SEC_BLOCK_OPERATIONS_DEBUG=y'
+            'CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y'
+            'CONFIG_NET_SCH_FQ=y'
+            'CONFIG_TCP_CONG_BBR=y'
+            'CONFIG_CMDLINE=""'
+          )
+          for cfg in "${REQUIRED_CONFIGS[@]}"; do
+            if ! grep -Fxq "$cfg" out/.config; then
+              echo "FATAL ABI/KMI GATE FAILED: missing '$cfg' in out/.config"
+              exit 1
+            fi
+          done
+          grep -Eq '^CONFIG_CC_VERSION_TEXT=.*6877366.*11\.0\.2' out/.config || {
+            echo "FATAL COMPILER GATE FAILED: Samsung Clang 11.0.2 (6877366) required"
+            grep '^CONFIG_CC_VERSION_TEXT=' out/.config || true
+            exit 1
+          }
+          echo "=== ALL ABI/KMI & COMPILER GATES PASSED ==="
+
+          grep -E "CONFIG_(CC_VERSION_TEXT|CLANG_VERSION|LOCALVERSION|CMDLINE|AUDITSYSCALL|FTRACE|F2FS_SEC_BLOCK_OPERATIONS_DEBUG|DEBUG_INFO|SCHED_DEBUG|F2FS_STRICT_BUG_ON|DIRECT_RECLAIM_FILE_PAGES_ONLY|MSM_GPI_DMA_DEBUG|KERNEL_MODE_NEON_DEBUG|SEC_DEBUG_APPS_CLK_LOGGING|SAMSUNG_LMKD_DEBUG|WQ_POWER_EFFICIENT_DEFAULT|NET_SCH_FQ|DEFAULT_NET_SCH|TCP_CONG_BBR|DEFAULT_TCP_CONG|CRYPTO_GHASH_ARM64_CE|CRYPTO_CHACHA20_NEON|CRYPTO_AES_ARM64_NEON_BLK|CRYPTO_NHPOLY1305_NEON|SPI_MSM_GENI|LTO_CLANG|THINLTO|CFI_CLANG|CFI_PERMISSIVE)" out/.config
 
           make "${MAKE_ARGS[@]}" KCFLAGS="-Wno-error" -j$(nproc --all) Image dtbs 2>&1 | tee build.log
 
+          echo "=== CCACHE STATS ==="
+          ccache -s
+
           echo "=== STRICT VERMAGIC GATE (ZERO '+' ALLOWED) ==="
           cat out/include/generated/utsrelease.h
-          grep -qx '#define UTS_RELEASE "5.4.254-qgki-28692233-abT733XXS9DYF1"' out/include/generated/utsrelease.h
+          grep -qx "#define UTS_RELEASE \"${EXPECTED_UTS_RELEASE}\"" out/include/generated/utsrelease.h
 
       - name: Collect & Package Artifacts (Image + yupik.dtb + dtbo.img)
         working-directory: kernel_src
         run: |
+          set -euo pipefail
           mkdir -p ../dist
           test -f out/arch/arm64/boot/Image
           cp out/arch/arm64/boot/Image ../dist/Image
@@ -116,16 +204,53 @@ jobs:
           fi
 
           cat out/include/generated/utsrelease.h > ../dist/utsrelease.txt
-          sha256sum ../dist/* > ../dist/SHA256SUMS.txt
+          (cd ../dist && sha256sum Image yupik.dtb dtbo.img utsrelease.txt > SHA256SUMS.txt)
           ls -lh ../dist/
           cat ../dist/utsrelease.txt ../dist/SHA256SUMS.txt
 
       - name: Upload Compiled Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SM-T733_YupikPro_v35_Artifacts
+          name: SM-T733_YupikPro_${{ env.ARTIFACT_SUFFIX }}_Artifacts
           path: dist/*
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish GitHub Release (on tag v* or manual release_tag)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG="${{ inputs.release_tag }}"
+          fi
+
+          cat > /tmp/release_notes.md <<EOF
+          ## SM-T733 Yupik Pro ${RELEASE_TAG}
+
+          - **Dispositivo / Firmware:** Samsung Galaxy Tab S7 FE Wi-Fi (\`SM-T733\` / \`SM7325 Yupik\`, 4 GB RAM, One UI 6.1 \`T733XXS9DYF1\`, Magisk 30.7)
+          - **Vermagic verificado:** \`$(cat dist/utsrelease.txt)\`
+          - **Compilador:** Samsung Clang 11.0.2 (\`6877366\`) + \`CONFIG_THINLTO=y\`
+          - **Regla DTB:** flashear únicamente \`Image\` en \`boot\` con \`flashear_kernel_seguro_s7fe.sh\`; mantener \`vendor_boot\` DTB stock GMU-fused (\`speed-bin=117\`).
+          - **Upstreams fijados:** kernel \`${UPSTREAM_KERNEL_SHA:0:12}\`, Clang \`${UPSTREAM_CLANG_SHA:0:12}\`, netfilter \`${UPSTREAM_NETFILTER_SHA:0:12}\`.
+
+          ### SHA256SUMS
+          \`\`\`
+          $(cat dist/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+          if gh release view "${RELEASE_TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" -R "${GITHUB_REPOSITORY}" dist/Image dist/yupik.dtb dist/dtbo.img dist/utsrelease.txt dist/SHA256SUMS.txt --clobber
+            gh release edit "${RELEASE_TAG}" -R "${GITHUB_REPOSITORY}" --notes-file /tmp/release_notes.md
+          else
+            gh release create "${RELEASE_TAG}" -R "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
+              dist/Image dist/yupik.dtb dist/dtbo.img dist/utsrelease.txt dist/SHA256SUMS.txt \
+              --title "Yupik Pro ${RELEASE_TAG} (SM-T733 / T733XXS9DYF1)" \
+              --notes-file /tmp/release_notes.md
+          fi
 
       - name: Upload Build Log on Failure
         if: failure()
@@ -133,4 +258,4 @@ jobs:
         with:
           name: build-log
           path: kernel_src/build.log
-          retention-days: 5
+          retention-days: 7
