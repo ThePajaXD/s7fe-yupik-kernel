@@ -1,8 +1,19 @@
 #!/bin/bash
-# Restauración Instantánea a Kernel Stock T733XXS9DYF1 (conservando Magisk si se desea o crudo desde backup_s7fe_20261120)
+# Restauración Instantánea a Kernel Stock T733XXS9DYF1 desde respaldo local (boot.img + vendor_boot.img)
 set -euo pipefail
-SERIAL="${1:-YOUR_ADB_SERIAL}"
-BACKUP_DIR="$HOME/ai-ops/adb-reloj/backup_s7fe_20261120"
+SERIAL="${1:-$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')}"
+BACKUP_DIR="${2:-$(cd "$(dirname "$0")" && pwd)/backup_stock}"
+if [ -z "$SERIAL" ]; then
+  echo "Uso: $0 [ADB_SERIAL] [BACKUP_DIR]"
+  echo "Error: No se detectó ningún dispositivo ADB conectado."
+  exit 1
+fi
+for req in boot.img vendor_boot.img; do
+  if [ ! -f "$BACKUP_DIR/$req" ]; then
+    echo "Error: Falta $BACKUP_DIR/$req"
+    exit 1
+  fi
+done
 ADB="adb -s $SERIAL"
 
 echo "=== Restaurando boot.img, vendor_boot.img y dtbo.img de respaldo ($BACKUP_DIR) ==="

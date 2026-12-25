@@ -4,7 +4,12 @@
 # - Inyecta Image en boot (conservando Magisk 30.7) y conserva el DTB stock GMU-fused en vendor_boot.
 
 set -euo pipefail
-SERIAL="${1:-YOUR_ADB_SERIAL}"
+SERIAL="${1:-$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')}"
+if [ -z "$SERIAL" ]; then
+  echo "Uso: $0 [ADB_SERIAL] [ART_DIR]"
+  echo "Error: No se detectó ningún dispositivo ADB conectado."
+  exit 1
+fi
 ART_DIR="${2:-$(cd "$(dirname "$0")" && pwd)/dist_v35}"
 ADB="adb -s $SERIAL"
 

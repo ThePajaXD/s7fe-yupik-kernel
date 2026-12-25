@@ -31,16 +31,16 @@ Descargar los artefactos de la Release en `dist_v35/` y verificar checksums:
 
 ```bash
 cd dist_v35 && shasum -a 256 -c SHA256SUMS.txt && cd ..
-./flashear_kernel_seguro_s7fe.sh <ADB_SERIAL> ./dist_v35
+./flashear_kernel_seguro_s7fe.sh [ADB_SERIAL] ./dist_v35
 ```
 
-El script valida `utsrelease.txt`, reempaqueta `boot` con `magiskboot` conservando el ramdisk de **Magisk 30.7** y no toca `vendor_boot`.
+El script autodetecta el dispositivo ADB si omites `ADB_SERIAL`, valida `utsrelease.txt`, reempaqueta `boot` con `magiskboot` conservando el ramdisk de **Magisk 30.7** y no toca `vendor_boot`.
 
 ### 3. Rollback Instantáneo a Stock
-Restaura `boot.img` y `vendor_boot.img` desde `~/ai-ops/adb-reloj/backup_s7fe_20261120`:
+Restaura `boot.img` y `vendor_boot.img` desde tu carpeta de respaldo stock (por defecto `./backup_stock`):
 
 ```bash
-./restaurar_kernel_stock_s7fe.sh <ADB_SERIAL>
+./restaurar_kernel_stock_s7fe.sh [ADB_SERIAL] /ruta/a/backup_stock
 ```
 
 ## Estructura del Repositorio
@@ -50,3 +50,4 @@ Restaura `boot.img` y `vendor_boot.img` desde `~/ai-ops/adb-reloj/backup_s7fe_20
 - `flashear_kernel_seguro_s7fe.sh`: instalador seguro sobre `boot` conservando Magisk y DTB stock.
 - `restaurar_kernel_stock_s7fe.sh`: restauración de respaldo stock `T733XXS9DYF1`.
 - `CHANGELOG.md`: historial de versiones `v3.1` a `v3.5`.
+- `LICENSE`: GNU General Public License v2.0 (`GPL-2.0`).
