@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional tag to publish/update as a GitHub Release (e.g. v3.5)'
+        description: 'Optional tag to publish/update as a GitHub Release (e.g. v3.6)'
         required: false
         default: ''
         type: string
@@ -17,9 +17,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
-  KERNEL_VERSION: v3.5
-  ARTIFACT_SUFFIX: v35
+  KERNEL_VERSION: v3.6
+  ARTIFACT_SUFFIX: v36
   EXPECTED_UTS_RELEASE: 5.4.254-qgki-28692233-abT733XXS9DYF1
   EXPECTED_CLANG_VERSION: "110002"
   UPSTREAM_KERNEL_SHA: 937847ce34f342b703273928a22e330bda1a0c78
@@ -33,9 +37,17 @@ jobs:
 
     steps:
       - name: Checkout patch suite
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: patches
+
+      - name: Lint patch suite & scripts
+        run: |
+          set -euo pipefail
+          python3 -m py_compile patches/apply_s7fe_patches.py
+          bash -n patches/flashear_kernel_seguro_s7fe.sh
+          bash -n patches/restaurar_kernel_stock_s7fe.sh
+          echo "=== Script & patch syntax OK ==="
 
       - name: Install build dependencies
         run: |
@@ -47,13 +59,13 @@ jobs:
             device-tree-compiler binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.ccache
-          key: ccache-s7fe-${{ env.UPSTREAM_CLANG_SHA }}-${{ hashFiles('patches/apply_s7fe_patches.py') }}-${{ github.run_id }}
+          key: ccache-s7fe-depend-${{ env.UPSTREAM_CLANG_SHA }}-${{ hashFiles('patches/apply_s7fe_patches.py') }}-${{ github.run_id }}
           restore-keys: |
-            ccache-s7fe-${{ env.UPSTREAM_CLANG_SHA }}-${{ hashFiles('patches/apply_s7fe_patches.py') }}-
-            ccache-s7fe-${{ env.UPSTREAM_CLANG_SHA }}-
+            ccache-s7fe-depend-${{ env.UPSTREAM_CLANG_SHA }}-${{ hashFiles('patches/apply_s7fe_patches.py') }}-
+            ccache-s7fe-depend-${{ env.UPSTREAM_CLANG_SHA }}-
 
       - name: Clone pinned SM-T733 5.4.254 kernel & Samsung Clang 11.0.2 (6877366)
         run: |
@@ -108,6 +120,7 @@ jobs:
           CCACHE_MAXSIZE: 2G
           CCACHE_COMPRESS: "1"
           CCACHE_COMPRESSLEVEL: "1"
+          CCACHE_DEPEND: "true"
           CCACHE_NOHASHDIR: "true"
           CCACHE_SLOPPINESS: time_macros,file_macro,include_file_mtime,include_file_ctime
         run: |
@@ -143,7 +156,12 @@ jobs:
             CONFIG_SECTION_MISMATCH_WARN_ONLY=y
           )
 
-          make "${MAKE_ARGS[@]}" vendor/gts7fewifi_eur_open_defconfig
+          make "${MAKE_ARGS[@]}" vendor/gts7fewifi_eur_open_defconfig 2>&1 | tee defconfig.log
+          if grep -q "warning: override: reassigning to symbol" defconfig.log; then
+            echo "FATAL DEFCONFIG GATE FAILED: duplicate/override symbols in gts7fewifi_eur_open_defconfig"
+            grep "warning: override:" defconfig.log
+            exit 1
+          fi
 
           echo "=== STRICT ABI/KMI & COMPILER CONFIG GATE ==="
           REQUIRED_CONFIGS=(
@@ -202,6 +220,7 @@ jobs:
           elif [ -f out/arch/arm64/boot/dtbo.img ]; then
             cp out/arch/arm64/boot/dtbo.img ../dist/dtbo.img
           fi
+          test -f ../dist/dtbo.img
 
           cat out/include/generated/utsrelease.h > ../dist/utsrelease.txt
           (cd ../dist && sha256sum Image yupik.dtb dtbo.img utsrelease.txt > SHA256SUMS.txt)
@@ -209,7 +228,7 @@ jobs:
           cat ../dist/utsrelease.txt ../dist/SHA256SUMS.txt
 
       - name: Upload Compiled Kernel Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: SM-T733_YupikPro_${{ env.ARTIFACT_SUFFIX }}_Artifacts
           path: dist/*
@@ -254,7 +273,7 @@ jobs:
 
       - name: Upload Build Log on Failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-log
           path: kernel_src/build.log
